@@ -1,10 +1,14 @@
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Play, Clock, Repeat, Dumbbell, Target, Timer, Coffee } from 'lucide-react';
-import { WORKOUT_BY_ID } from '../data/workouts';
-import { CATEGORY_BY_ID, DISCIPLINES } from '../data/categories';
+import { ArrowLeft, Play, Clock, Repeat, Dumbbell, Target, Timer, Coffee, Flame } from 'lucide-react';
+import { WORKOUT_BY_ID, WORKOUTS } from '../data/workouts';
+import { CATEGORY_BY_ID, DISCIPLINES, FORMATS, EQUIPMENT, GOALS } from '../data/categories';
 import CategoryIcon from '../components/CategoryIcon';
 import LevelBadge from '../components/LevelBadge';
 import AudioSettings from '../components/AudioSettings';
+import PacingControl from '../components/PacingControl';
+import IntensityMeter from '../components/IntensityMeter';
+import FavoriteButton from '../components/FavoriteButton';
+import WorkoutCard from '../components/WorkoutCard';
 import { useAppData } from '../hooks/useAppData';
 import { setPreferences } from '../lib/storage';
 import { describeSeconds } from '../lib/session';
@@ -20,6 +24,7 @@ export default function WorkoutDetail() {
   if (!workout) return <NotFound message="That workout doesn't exist." />;
   const category = CATEGORY_BY_ID[workout.category];
   const kickboxing = workout.discipline === 'kickboxing';
+  const related = relatedWorkouts(workout);
 
   const start = () => {
     const q = new URLSearchParams({ stance: preferences.stance, audio: preferences.audio ? '1' : '0' });
@@ -38,8 +43,13 @@ export default function WorkoutDetail() {
             </span>
             <LevelBadge level={workout.level} />
             <span className="rounded-full border border-white/10 px-2.5 py-1 text-xs font-semibold text-white/70">{DISCIPLINES[workout.discipline].name}</span>
+            {FORMATS[workout.format] && <span className="rounded-full border border-white/10 px-2.5 py-1 text-xs font-semibold text-white/70">{FORMATS[workout.format].name}</span>}
+            <IntensityMeter intensity={workout.intensity} />
           </div>
-          <h1 className="heading-xl mt-4">{workout.title}</h1>
+          <div className="mt-4 flex items-start justify-between gap-4">
+            <h1 className="heading-xl">{workout.title}</h1>
+            <FavoriteButton workoutId={workout.id} title={workout.title} withLabel className="btn-secondary mt-1 shrink-0 border border-white/15 bg-white/5 px-3.5 py-2.5" />
+          </div>
           <p className="mt-4 max-w-2xl text-lg leading-relaxed text-white/70">{workout.description}</p>
 
           <dl className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -63,11 +73,14 @@ export default function WorkoutDetail() {
               <ul className="mt-3 flex flex-wrap gap-2">
                 {workout.objectives?.map((o) => <li key={o} className="rounded-full bg-white/5 px-3 py-1 text-xs text-white/70">{o}</li>)}
               </ul>
+              {workout.goals?.length > 0 && (
+                <p className="mt-3 flex items-center gap-1.5 text-xs text-white/50"><Flame className="h-3.5 w-3.5 text-flame-400" aria-hidden="true" /> Builds: {workout.goals.map((g) => GOALS[g]?.name ?? g).join(', ')}</p>
+              )}
             </div>
             <div className="card p-5">
               <p className="flex items-center gap-2 text-sm font-semibold"><Dumbbell className="h-4 w-4 text-brand-400" aria-hidden="true" /> Recommended equipment</p>
               <ul className="mt-2 space-y-1 text-white/70">
-                {workout.equipment.map((e) => <li key={e}>{e}</li>)}
+                {workout.equipment.map((e) => <li key={e}>{e === 'none' ? 'None required' : EQUIPMENT[e]?.name ?? e}{e !== 'none' && workout.equipment.includes('none') ? ' (optional)' : ''}</li>)}
               </ul>
               {kickboxing && <p className="mt-3 text-xs text-white/45">Kickboxing rules: no elbows and no extended clinch work.</p>}
             </div>
@@ -95,6 +108,7 @@ export default function WorkoutDetail() {
         <aside className="lg:sticky lg:top-24 lg:self-start">
           <div className="card p-5 sm:p-6">
             <h2 className="font-display text-xl font-bold tracking-wide uppercase">Session settings</h2>
+            <PacingControl prefs={preferences} className="mt-5" />
             <div className="mt-5">
               <AudioSettings prefs={preferences} onChange={setPreferences} />
             </div>
@@ -104,6 +118,22 @@ export default function WorkoutDetail() {
           </div>
         </aside>
       </div>
+
+      {related.length > 0 && (
+        <section className="mt-14" aria-labelledby="related-heading">
+          <h2 id="related-heading" className="font-display text-2xl font-bold tracking-wide uppercase">You might also like</h2>
+          <div className="mt-5 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            {related.map((w, i) => <WorkoutCard key={w.id} workout={w} index={i} compact />)}
+          </div>
+        </section>
+      )}
     </div>
   );
+}
+
+function relatedWorkouts(workout) {
+  const score = (w) =>
+    (w.category === workout.category ? 3 : 0) + (w.level === workout.level ? 2 : 0) + (w.discipline === workout.discipline ? 1 : 0)
+    + (w.goals ?? []).filter((g) => workout.goals?.includes(g)).length;
+  return WORKOUTS.filter((w) => w.id !== workout.id).map((w) => [w, score(w)]).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([w]) => w);
 }
