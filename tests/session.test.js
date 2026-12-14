@@ -3,7 +3,7 @@ import { WORKOUTS } from '../src/data/workouts';
 import { CATEGORIES, DURATIONS } from '../src/data/categories';
 import {
   buildSession, workoutTotalSeconds, advance, initialEngineState, elapsedTotal,
-  roundsCompleted, skipSegment, estimateSpeechSeconds,
+  roundsCompleted, skipSegment,
 } from '../src/lib/session';
 import { buildCustomWorkout, roundsForDuration, sanitizeQuickConfig } from '../src/lib/customWorkout';
 
@@ -36,37 +36,6 @@ describe('session builder', () => {
     expect(JSON.stringify(buildSession(w, { seed: 2 }))).not.toBe(a);
   });
 
-  it('never schedules overlapping speech', () => {
-    for (const w of WORKOUTS) {
-      const s = buildSession(w, { seed: 7 });
-      for (const seg of s.segments) {
-        const spoken = seg.events.filter((e) => e.type === 'say' || e.type === 'combo');
-        for (let i = 1; i < spoken.length; i++) {
-          const prev = spoken[i - 1];
-          // The final "workout complete" call coincides with the end bell only.
-          expect(spoken[i].at, `${w.id} ${seg.label}: "${prev.text}" → "${spoken[i].text}"`).toBeGreaterThanOrEqual(prev.at + estimateSpeechSeconds(prev.text) - 0.01);
-        }
-      }
-    }
-  });
-
-  it('uses realistic callout spacing by level', () => {
-    const gaps = (id) => {
-      const s = buildSession(WORKOUTS.find((w) => w.id === id), { seed: 3 });
-      const out = [];
-      for (const seg of s.segments) {
-        const c = seg.events.filter((e) => e.type === 'combo');
-        for (let i = 1; i < c.length; i++) out.push(c[i].at - c[i - 1].at);
-      }
-      return out.reduce((a, b) => a + b, 0) / out.length;
-    };
-    const beginner = gaps('kickboxing-starter');
-    const advanced = gaps('boxing-power-rounds');
-    expect(beginner).toBeGreaterThan(5.5);
-    expect(advanced).toBeGreaterThanOrEqual(3);
-    expect(advanced).toBeLessThan(5);
-  });
-
   it('includes round/rest structure and time calls', () => {
     const s = buildSession(WORKOUTS.find((w) => w.id === 'kicks-knees-arsenal'));
     const kinds = s.segments.map((x) => x.kind);
@@ -75,7 +44,7 @@ describe('session builder', () => {
     expect(kinds.filter((k) => k === 'rest')).toHaveLength(4);
     const texts = s.segments.flatMap((seg) => seg.events.filter((e) => e.text).map((e) => e.text));
     expect(texts).toContain('Thirty seconds remaining.');
-    expect(texts).toContain('Round complete. Rest for 1 minute.');
+    expect(texts).toContain('Round complete. Good work, take a breath. Rest for 1 minute.');
     expect(texts).toContain('Get ready. Next round starts in ten seconds.');
   });
 });
@@ -131,7 +100,7 @@ describe('quick training', () => {
     const w = buildCustomWorkout({ discipline: 'kickboxing', rounds: 6 });
     expect(w.rounds).toHaveLength(6);
     const s = buildSession(w, { seed: 99 });
-    const combos = s.segments.flatMap((seg) => seg.events.filter((e) => e.type === 'combo'));
+    const combos = s.segments.flatMap((seg) => seg.comboQueue);
     expect(combos.length).toBeGreaterThan(10);
     for (const e of combos) expect(e.ids.join(' ')).not.toMatch(/elbow|clinch|turn/i);
   });

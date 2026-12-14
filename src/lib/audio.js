@@ -1,11 +1,38 @@
 import { AUDIO_CLIPS } from '../data/audioManifest';
 
+/** Preferred natural-sounding English voices, best first (names vary by OS/browser). */
+const PREFERRED_VOICES = [
+  /natural/i,
+  /neural/i,
+  /Google US English/i,
+  /Google UK English Male/i,
+  /Samantha/i,
+  /Aaron|Nicky|Evan|Zoe/i,
+  /Microsoft (Aria|Jenny|Guy|Davis|Andrew|Brian)/i,
+  /Daniel/i,
+  /Alex/i,
+];
+
+export function rankVoices(voices) {
+  const english = voices.filter((v) => /^en([-_]|$)/i.test(v.lang));
+  const score = (v) => {
+    const idx = PREFERRED_VOICES.findIndex((re) => re.test(v.name));
+    let s = idx === -1 ? 100 : idx;
+    if (/en[-_]US/i.test(v.lang)) s -= 0.5;
+    if (v.localService === false) s -= 0.2; // cloud voices tend to sound better
+    return s;
+  };
+  return [...english].sort((a, b) => score(a) - score(b));
+}
+
 /**
- * Voice coach: speaks callouts one at a time.
+ * Voice coach: speaks one instruction at a time.
  *
  * - Uses a prerecorded clip when one is registered in data/audioManifest.js,
  *   otherwise the browser's speech synthesis (no paid APIs).
- * - Never overlaps: a new callout cancels whatever is still playing.
+ * - speak() always cancels whatever is playing first, so nothing overlaps and
+ *   nothing stays queued. onEnd fires once when THIS utterance finishes or fails;
+ *   events from cancelled utterances are ignored (token check).
  * - Must be unlocked from a user gesture (mobile autoplay rules) via unlock().
  */
 export class VoiceCoach {
@@ -18,7 +45,9 @@ export class VoiceCoach {
     this.clip = null;
     this.ctx = null;
     this.sounds = true;
-    this.lastSource = null; // 'clip' | 'tts' | null — shown in the UI for transparency
+    this.token = 0;
+    this.live = []; // keep utterances referenced (Chrome may GC them and drop `end`)
+    this.lastSource = null;
   }
 
   get speechSupported() {
@@ -27,12 +56,11 @@ export class VoiceCoach {
 
   configure({ rate, volume, voiceURI, sounds } = {}) {
     if (rate) this.rate = rate;
-    if (volume !== undefined) this.volume = volume;
+    if (volume !== undefined) this.volume = Math.min(1, Math.max(0, volume));
     if (voiceURI !== undefined) this.voiceURI = voiceURI;
     if (sounds !== undefined) this.sounds = sounds;
   }
 
-  /** Call from a click/tap handler so mobile browsers allow audio playback. */
   unlock() {
     try {
       if (!this.ctx) {
@@ -45,7 +73,6 @@ export class VoiceCoach {
     }
     if (this.speechSupported) {
       try {
-        // A silent utterance inside the gesture primes iOS Safari.
         const u = new SpeechSynthesisUtterance(' ');
         u.volume = 0;
         this.synth.speak(u);
@@ -60,7 +87,9 @@ export class VoiceCoach {
     if (muted) this.stop();
   }
 
+  /** Stop and discard everything (pause, end, skip). */
   stop() {
+    this.token++;
     if (this.synth) {
       try {
         this.synth.cancel();
@@ -72,6 +101,7 @@ export class VoiceCoach {
       this.clip.pause();
       this.clip = null;
     }
+    this.live = [];
   }
 
   pickVoice() {
@@ -81,41 +111,60 @@ export class VoiceCoach {
       const chosen = voices.find((v) => v.voiceURI === this.voiceURI);
       if (chosen) return chosen;
     }
-    return (
-      voices.find((v) => /en[-_]US/i.test(v.lang) && /Google|Samantha|Alex|Daniel/i.test(v.name)) ||
-      voices.find((v) => /^en/i.test(v.lang)) ||
-      null
-    );
+    return rankVoices(voices)[0] ?? null;
   }
 
-  speak(text) {
-    if (this.muted || !text) return;
+  /**
+   * Speak text. Returns false if nothing will be spoken (muted / unsupported),
+   * in which case onEnd is NOT called and the host should time it virtually.
+   */
+  speak(text, { onEnd } = {}) {
+    if (this.muted || !text) return false;
     this.stop();
+    const token = this.token;
+    let done = false;
+    const finish = () => {
+      if (done || token !== this.token) return;
+      done = true;
+      onEnd?.();
+    };
     const clipSrc = AUDIO_CLIPS[text];
     if (clipSrc) {
       const audio = new Audio(clipSrc);
       audio.volume = this.volume;
+      audio.onended = finish;
       this.clip = audio;
       this.lastSource = 'clip';
-      audio.play().catch(() => this.speakSynth(text));
-      return;
+      audio.play().catch(() => {
+        if (token === this.token) this.speakSynth(text, token, finish) || finish();
+      });
+      return true;
     }
-    this.speakSynth(text);
+    return this.speakSynth(text, token, finish);
   }
 
-  speakSynth(text) {
-    if (!this.speechSupported) return;
+  speakSynth(text, token, finish) {
+    if (!this.speechSupported) return false;
     try {
       const u = new SpeechSynthesisUtterance(text);
       u.rate = this.rate;
       u.volume = this.volume;
       u.lang = 'en-US';
       const voice = this.pickVoice();
-      if (voice) u.voice = voice;
+      if (voice) {
+        u.voice = voice;
+        u.lang = voice.lang;
+      }
+      u.onend = finish;
+      u.onerror = finish;
+      this.live.push(u);
+      // Chrome sometimes leaves the engine paused after a cancel.
+      if (this.synth.paused) this.synth.resume();
       this.synth.speak(u);
       this.lastSource = 'tts';
+      return token === this.token;
     } catch {
-      /* speech failures must never break the workout */
+      return false;
     }
   }
 
@@ -126,7 +175,6 @@ export class VoiceCoach {
     for (let i = 0; i < strikes; i++) this.tone({ freq: 830, duration: 1.2, delay: i * 0.28, type: 'triangle', gain: 0.35, harmonic: 2.76 });
   }
 
-  /** Short countdown beep; the final one is higher. */
   beep(count = 1) {
     if (this.muted || !this.sounds || !this.ctx) return;
     this.tone({ freq: count === 1 ? 1320 : 880, duration: 0.18, type: 'sine', gain: 0.25 });
@@ -160,5 +208,5 @@ export class VoiceCoach {
 
 export function listVoices() {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return [];
-  return window.speechSynthesis.getVoices().filter((v) => /^en/i.test(v.lang));
+  return rankVoices(window.speechSynthesis.getVoices());
 }
