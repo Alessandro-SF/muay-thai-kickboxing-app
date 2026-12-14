@@ -81,7 +81,17 @@ function PlayerScreen({ workout, stance, audio, seed, planDate }) {
   const audioOnRef = useRef(audioOn);
   audioOnRef.current = audioOn;
 
-  const pace = paceSeconds(prefs.pacing, prefs.customPace);
+  // A generated workout may request its own pacing. It applies until the athlete
+  // changes pacing in the in-workout settings, which then wins.
+  const [pacingOverride, setPacingOverride] = useState(
+    PACING_PRESETS.some((p) => p.id === workout.pacing && p.id !== 'custom') ? workout.pacing : null,
+  );
+  const initialPacingRef = useRef(`${prefs.pacing}|${prefs.customPace}`);
+  useEffect(() => {
+    if (`${prefs.pacing}|${prefs.customPace}` !== initialPacingRef.current) setPacingOverride(null);
+  }, [prefs.pacing, prefs.customPace]);
+  const activePacing = pacingOverride ?? prefs.pacing;
+  const pace = paceSeconds(activePacing, prefs.customPace);
   const callerOpts = useMemo(
     () => ({ pace, rate: prefs.voiceRate, technical: prefs.cuesTechnical, motivation: prefs.cuesMotivation }),
     [pace, prefs.voiceRate, prefs.cuesTechnical, prefs.cuesMotivation],
@@ -361,7 +371,7 @@ function PlayerScreen({ workout, stance, audio, seed, planDate }) {
         <div className="min-w-0 text-center">
           <p className="truncate text-sm font-semibold text-white/85">{workout.title}</p>
           <p className="text-xs text-white/50" data-testid="remaining-total">
-            {fmtClock(session.totalSeconds - elapsedTotal(session, engine))} left · {PACING_PRESETS.find((p) => p.id === prefs.pacing)?.label ?? 'Normal'} pace
+            {fmtClock(session.totalSeconds - elapsedTotal(session, engine))} left · {PACING_PRESETS.find((p) => p.id === activePacing)?.label ?? 'Normal'} pace
           </p>
         </div>
         <div className="flex gap-2">
