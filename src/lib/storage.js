@@ -1,13 +1,17 @@
 /**
- * Local persistence for progress and preferences.
+ * Local persistence (no accounts, no server).
  *
- * Everything lives under one versioned key so it can later be migrated or synced
- * to a cloud account: each session record has a stable `id`, timestamps and a
- * `syncedAt` field (null until a sync backend exists).
+ * Everything lives under one versioned key. Version history:
+ *   1 → sessions, preferences, profile { id, createdAt }
+ *   2 → adds athlete profile (onboarding), favorites, saved custom workouts,
+ *       weekly plan, pacing/cue preferences and demo mode. v1 data is migrated
+ *       in place; existing workout history is kept untouched.
+ *
+ * Records keep stable ids and a `syncedAt` field so cloud sync can be added later.
  */
 
 const KEY = 'thaicoach:v1';
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export const DEFAULT_PREFERENCES = {
   stance: 'orthodox',
@@ -16,12 +20,28 @@ export const DEFAULT_PREFERENCES = {
   voiceRate: 1.05,
   volume: 1,
   sounds: true,
+  pacing: 'normal',
+  customPace: 2.5,
+  cuesTechnical: true,
+  cuesMotivation: true,
+  showNext: true,
+};
+
+export const DEFAULT_ATHLETE = {
+  name: '',
+  level: 'beginner',
+  discipline: 'muay-thai',
+  stance: 'orthodox',
+  goals: ['technique', 'consistency'],
+  equipment: ['none'],
+  duration: 20,
+  daysPerWeek: 3,
 };
 
 const listeners = new Set();
 let cache = null;
 
-function uid() {
+export function uid() {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
   return `id-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
@@ -30,9 +50,31 @@ function emptyData() {
   return {
     schemaVersion: SCHEMA_VERSION,
     profile: { id: uid(), createdAt: new Date().toISOString() },
+    athlete: null,
+    onboarding: null, // null = not seen, 'completed' | 'skipped' | 'demo'
     sessions: [],
     preferences: { ...DEFAULT_PREFERENCES },
+    favorites: [],
+    customWorkouts: [],
+    plan: null,
+    demoMode: false,
   };
+}
+
+/** Bring any stored shape up to the current schema without losing data. */
+export function migrate(raw) {
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.sessions)) return emptyData();
+  const base = emptyData();
+  const data = { ...base, ...raw };
+  data.profile = raw.profile && raw.profile.id ? raw.profile : base.profile;
+  data.preferences = { ...DEFAULT_PREFERENCES, ...(raw.preferences || {}) };
+  data.favorites = Array.isArray(raw.favorites) ? raw.favorites.filter((f) => typeof f === 'string') : [];
+  data.customWorkouts = Array.isArray(raw.customWorkouts) ? raw.customWorkouts.filter((w) => w && w.id && Array.isArray(w.rounds)) : [];
+  data.athlete = raw.athlete ? { ...DEFAULT_ATHLETE, ...raw.athlete } : null;
+  data.sessions = raw.sessions.filter((s) => s && s.id && s.startedAt);
+  data.demoMode = !!raw.demoMode;
+  data.schemaVersion = SCHEMA_VERSION;
+  return data;
 }
 
 function safeStorage() {
@@ -50,20 +92,16 @@ function safeStorage() {
 export function loadData() {
   if (cache) return cache;
   const storage = safeStorage();
-  let data = null;
+  let raw = null;
   if (storage) {
     try {
-      const raw = storage.getItem(KEY);
-      if (raw) data = JSON.parse(raw);
+      const text = storage.getItem(KEY);
+      if (text) raw = JSON.parse(text);
     } catch {
-      data = null; // corrupted JSON → start fresh rather than crash
+      raw = null; // corrupted JSON → start fresh rather than crash
     }
   }
-  if (!data || typeof data !== 'object' || !Array.isArray(data.sessions)) data = emptyData();
-  data.preferences = { ...DEFAULT_PREFERENCES, ...(data.preferences || {}) };
-  data.profile = data.profile || emptyData().profile;
-  data.schemaVersion = SCHEMA_VERSION;
-  cache = data;
+  cache = migrate(raw);
   return cache;
 }
 
@@ -78,6 +116,10 @@ function save(next) {
     }
   }
   listeners.forEach((fn) => fn());
+}
+
+function patch(fields) {
+  save({ ...loadData(), ...fields });
 }
 
 export function subscribe(fn) {
@@ -101,7 +143,6 @@ export function getSnapshot() {
 
 // ── Sessions ─────────────────────────────────────────────
 
-/** Record that a workout was started. Returns the new session id. */
 export function startSessionRecord(meta) {
   const data = loadData();
   const now = new Date().toISOString();
@@ -110,10 +151,14 @@ export function startSessionRecord(meta) {
     workoutId: meta.workoutId,
     title: meta.title,
     category: meta.category ?? null,
+    focusTags: meta.focusTags ?? [],
+    intensity: meta.intensity ?? null,
     discipline: meta.discipline,
     level: meta.level,
     custom: !!meta.custom,
+    source: meta.source ?? 'library',
     stance: meta.stance ?? 'orthodox',
+    planDate: meta.planDate ?? null,
     startedAt: now,
     updatedAt: now,
     endedAt: null,
@@ -124,37 +169,113 @@ export function startSessionRecord(meta) {
     totalRounds: meta.totalRounds,
     syncedAt: null,
   };
-  save({ ...data, sessions: [record, ...data.sessions].slice(0, 500) });
+  save({ ...data, sessions: [record, ...data.sessions].slice(0, 1000) });
   return record.id;
 }
 
-/** Update progress for a session (status: 'in-progress' | 'completed' | 'ended-early'). */
-export function updateSessionRecord(id, patch) {
+/** status: 'in-progress' | 'completed' | 'ended-early' */
+export function updateSessionRecord(id, fields) {
   const data = loadData();
   const now = new Date().toISOString();
   const sessions = data.sessions.map((s) => {
     if (s.id !== id) return s;
-    const next = { ...s, ...patch, updatedAt: now };
-    if (patch.status && patch.status !== 'in-progress' && !s.endedAt) next.endedAt = now;
+    const next = { ...s, ...fields, updatedAt: now };
+    if (fields.status && fields.status !== 'in-progress' && !s.endedAt) next.endedAt = now;
     return next;
   });
   save({ ...data, sessions });
 }
 
 export function clearHistory() {
-  const data = loadData();
-  save({ ...data, sessions: [] });
+  patch({ sessions: [] });
 }
 
-// ── Preferences ──────────────────────────────────────────
+// ── Preferences & profile ────────────────────────────────
 
 export function getPreferences() {
   return loadData().preferences;
 }
 
-export function setPreferences(patch) {
+export function setPreferences(fields) {
   const data = loadData();
-  save({ ...data, preferences: { ...data.preferences, ...patch } });
+  save({ ...data, preferences: { ...data.preferences, ...fields } });
+}
+
+export function setAthlete(athlete, onboarding = 'completed') {
+  const data = loadData();
+  const merged = { ...DEFAULT_ATHLETE, ...(data.athlete || {}), ...athlete };
+  save({
+    ...data,
+    athlete: merged,
+    onboarding,
+    preferences: { ...data.preferences, stance: merged.stance },
+  });
+}
+
+export function skipOnboarding() {
+  patch({ onboarding: 'skipped' });
+}
+
+export function setDemoMode(on) {
+  patch({ demoMode: !!on });
+}
+
+/** Erase everything stored by Thai Coach in this browser. */
+export function resetAll() {
+  save(emptyData());
+}
+
+// ── Favorites ────────────────────────────────────────────
+
+export function toggleFavorite(workoutId) {
+  const data = loadData();
+  const has = data.favorites.includes(workoutId);
+  save({ ...data, favorites: has ? data.favorites.filter((f) => f !== workoutId) : [workoutId, ...data.favorites] });
+  return !has;
+}
+
+// ── Saved custom / generated workouts ────────────────────
+
+export function saveCustomWorkout(workout) {
+  const data = loadData();
+  const now = new Date().toISOString();
+  const id = workout.id && workout.id.startsWith('custom-') ? workout.id : `custom-${uid()}`;
+  const record = { ...workout, id, custom: true, createdAt: workout.createdAt ?? now, updatedAt: now };
+  const exists = data.customWorkouts.some((w) => w.id === id);
+  const customWorkouts = exists ? data.customWorkouts.map((w) => (w.id === id ? record : w)) : [record, ...data.customWorkouts].slice(0, 100);
+  save({ ...data, customWorkouts });
+  return record;
+}
+
+export function renameCustomWorkout(id, title) {
+  const data = loadData();
+  save({ ...data, customWorkouts: data.customWorkouts.map((w) => (w.id === id ? { ...w, title, updatedAt: new Date().toISOString() } : w)) });
+}
+
+export function duplicateCustomWorkout(id) {
+  const original = loadData().customWorkouts.find((w) => w.id === id);
+  if (!original) return null;
+  const { id: _old, createdAt: _c, ...rest } = original;
+  return saveCustomWorkout({ ...rest, title: `${original.title} (copy)` });
+}
+
+export function deleteCustomWorkout(id) {
+  const data = loadData();
+  save({
+    ...data,
+    customWorkouts: data.customWorkouts.filter((w) => w.id !== id),
+    favorites: data.favorites.filter((f) => f !== id),
+  });
+}
+
+export function getCustomWorkout(id) {
+  return loadData().customWorkouts.find((w) => w.id === id) ?? null;
+}
+
+// ── Weekly plan ──────────────────────────────────────────
+
+export function setPlan(plan) {
+  patch({ plan });
 }
 
 /** Test helper: drop the in-memory cache. */

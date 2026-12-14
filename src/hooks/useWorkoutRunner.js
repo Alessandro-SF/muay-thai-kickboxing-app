@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { advance, initialEngineState, skipSegment } from '../lib/session';
 
-const TICK_MS = 100;
+const TICK_MS = 50;
 
 /**
  * Drives a prebuilt session in real time. Time is measured with performance.now()
@@ -36,7 +36,8 @@ export function useWorkoutRunner(session, onEvents) {
     lastRef.current = now;
     const { state, fired } = advance(session, engineRef.current, dt);
     commit(state);
-    if (fired.length) onEventsRef.current?.(fired, state);
+    // Called every tick (even with no fixed events) so the coach caller can run.
+    onEventsRef.current?.(fired, state);
     if (state.finished) setStat('finished');
   }, [session, commit, setStat]);
 
@@ -57,7 +58,7 @@ export function useWorkoutRunner(session, onEvents) {
     // Fire the events scheduled at t=0 immediately.
     const { state, fired } = advance(session, engineRef.current, 0);
     commit(state);
-    if (fired.length) onEventsRef.current?.(fired, state);
+    onEventsRef.current?.(fired, state);
   }, [session, commit, setStat]);
 
   const pause = useCallback(() => {
@@ -84,7 +85,7 @@ export function useWorkoutRunner(session, onEvents) {
     onEventsRef.current?.([{ type: 'segment', segIndex: next.segIndex, late: 0, skipped: true }], next);
     const { state, fired } = advance(session, next, 0);
     commit(state);
-    if (fired.length) onEventsRef.current?.(fired, state);
+    onEventsRef.current?.(fired, state);
   }, [session, commit]);
 
   const finishNow = useCallback(() => {

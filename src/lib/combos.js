@@ -20,7 +20,8 @@ export function techniqueLabel(id, stance = 'orthodox') {
   const tech = TECHNIQUES[id];
   const lead = stance === 'southpaw' ? 'Right' : 'Left';
   const rear = stance === 'southpaw' ? 'Left' : 'Right';
-  return tech.name.replace('{L}', lead).replace('{R}', rear);
+  const mid = (side) => (tech.name.startsWith('{') ? side : side.toLowerCase());
+  return tech.name.replace('{L}', mid(lead)).replace('{R}', mid(rear));
 }
 
 /** Text the coach speaks for a combination: "Jab, cross, left hook." */

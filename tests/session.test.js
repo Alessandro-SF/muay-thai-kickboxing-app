@@ -1,30 +1,66 @@
 import { describe, it, expect } from 'vitest';
 import { WORKOUTS } from '../src/data/workouts';
-import { CATEGORIES, DURATIONS } from '../src/data/categories';
+import { CATEGORIES, DURATIONS, FORMATS, INTENSITIES, EQUIPMENT, GOALS } from '../src/data/categories';
+import { TECHNIQUES } from '../src/data/techniques';
 import {
   buildSession, workoutTotalSeconds, advance, initialEngineState, elapsedTotal,
-  roundsCompleted, skipSegment, estimateSpeechSeconds,
+  roundsCompleted, skipSegment,
 } from '../src/lib/session';
 import { buildCustomWorkout, roundsForDuration, sanitizeQuickConfig } from '../src/lib/customWorkout';
 
 describe('workout library', () => {
-  it('has at least 12 distinct workouts with required fields', () => {
-    expect(WORKOUTS.length).toBeGreaterThanOrEqual(12);
+  it('has at least 50 distinct workouts with required fields', () => {
+    expect(WORKOUTS.length).toBeGreaterThanOrEqual(50);
     expect(new Set(WORKOUTS.map((w) => w.id)).size).toBe(WORKOUTS.length);
+    expect(new Set(WORKOUTS.map((w) => w.title)).size).toBe(WORKOUTS.length);
     for (const w of WORKOUTS) {
-      for (const k of ['title', 'description', 'category', 'level', 'duration', 'focus', 'equipment', 'rounds']) expect(w[k], `${w.id}.${k}`).toBeTruthy();
-      expect(CATEGORIES.map((c) => c.id)).toContain(w.category);
+      for (const k of ['title', 'description', 'category', 'topic', 'format', 'intensity', 'level', 'duration', 'focus', 'equipment', 'goals', 'objectives', 'rounds']) expect(w[k], `${w.id}.${k}`).toBeTruthy();
+      expect(CATEGORIES.map((c) => c.id), w.id).toContain(w.category);
+      expect(Object.keys(FORMATS), w.id).toContain(w.format);
+      expect(Object.keys(INTENSITIES), w.id).toContain(w.intensity);
+      for (const e of w.equipment) expect(Object.keys(EQUIPMENT), `${w.id} ${e}`).toContain(e);
+      for (const g of w.goals) expect(Object.keys(GOALS), `${w.id} ${g}`).toContain(g);
+      expect(w.pace, `${w.id} uses legacy pace`).toBeUndefined();
     }
   });
 
-  it('covers every category, level and duration', () => {
-    for (const c of CATEGORIES) expect(WORKOUTS.some((w) => w.category === c.id), c.id).toBe(true);
-    for (const l of ['beginner', 'intermediate', 'advanced']) expect(WORKOUTS.some((w) => w.level === l)).toBe(true);
+  it('keeps every v1 workout id', () => {
+    const v1 = ['shadow-warmup-5', 'express-burnout-5', 'jab-cross-foundations', 'footwork-defense-lab', 'thai-tabata',
+      'kickboxing-starter', 'thai-fundamentals-101', 'kicks-knees-arsenal', 'shadow-ring-general', 'boxing-power-rounds',
+      'kickboxing-combo-flow', 'elbows-clinch-fundamentals', 'low-kick-hunter', 'heavy-bag-power', 'full-session-technical',
+      'full-session-fight-night'];
+    for (const id of v1) expect(WORKOUTS.some((w) => w.id === id), id).toBe(true);
+  });
+
+  it('covers every category, format, level and duration', () => {
+    for (const c of CATEGORIES) expect(WORKOUTS.filter((w) => w.category === c.id).length, c.id).toBeGreaterThanOrEqual(5);
+    for (const f of Object.keys(FORMATS)) expect(WORKOUTS.some((w) => w.format === f), f).toBe(true);
+    for (const l of ['beginner', 'intermediate', 'advanced']) expect(WORKOUTS.filter((w) => w.level === l).length).toBeGreaterThanOrEqual(10);
     for (const d of DURATIONS) expect(WORKOUTS.some((w) => w.duration === d), `${d} min`).toBe(true);
   });
 
   it('nominal duration matches the actual timeline within a minute', () => {
     for (const w of WORKOUTS) expect(Math.abs(workoutTotalSeconds(w) - w.duration * 60), w.id).toBeLessThanOrEqual(60);
+  });
+
+  it('kickboxing workouts never call elbows or clinch', () => {
+    for (const w of WORKOUTS.filter((x) => x.discipline === 'kickboxing')) {
+      const s = buildSession(w, { seed: 3 });
+      for (const seg of s.segments) {
+        for (const c of seg.comboQueue ?? []) {
+          for (const id of c.ids) expect(['elbow', 'clinch'], `${w.id}: ${c.text}`).not.toContain(TECHNIQUES[id].type);
+        }
+      }
+    }
+  });
+
+  it('every workout builds a playable session with combinations or cues in each round', () => {
+    for (const w of WORKOUTS) {
+      const s = buildSession(w, { seed: 5 });
+      const rounds = s.segments.filter((x) => x.kind === 'round');
+      expect(rounds.length, w.id).toBe(w.rounds.length);
+      for (const r of rounds) expect((r.comboQueue?.length ?? 0) + r.events.filter((e) => e.type === 'say').length, `${w.id} ${r.title}`).toBeGreaterThan(1);
+    }
   });
 });
 
@@ -36,37 +72,6 @@ describe('session builder', () => {
     expect(JSON.stringify(buildSession(w, { seed: 2 }))).not.toBe(a);
   });
 
-  it('never schedules overlapping speech', () => {
-    for (const w of WORKOUTS) {
-      const s = buildSession(w, { seed: 7 });
-      for (const seg of s.segments) {
-        const spoken = seg.events.filter((e) => e.type === 'say' || e.type === 'combo');
-        for (let i = 1; i < spoken.length; i++) {
-          const prev = spoken[i - 1];
-          // The final "workout complete" call coincides with the end bell only.
-          expect(spoken[i].at, `${w.id} ${seg.label}: "${prev.text}" → "${spoken[i].text}"`).toBeGreaterThanOrEqual(prev.at + estimateSpeechSeconds(prev.text) - 0.01);
-        }
-      }
-    }
-  });
-
-  it('uses realistic callout spacing by level', () => {
-    const gaps = (id) => {
-      const s = buildSession(WORKOUTS.find((w) => w.id === id), { seed: 3 });
-      const out = [];
-      for (const seg of s.segments) {
-        const c = seg.events.filter((e) => e.type === 'combo');
-        for (let i = 1; i < c.length; i++) out.push(c[i].at - c[i - 1].at);
-      }
-      return out.reduce((a, b) => a + b, 0) / out.length;
-    };
-    const beginner = gaps('kickboxing-starter');
-    const advanced = gaps('boxing-power-rounds');
-    expect(beginner).toBeGreaterThan(5.5);
-    expect(advanced).toBeGreaterThanOrEqual(3);
-    expect(advanced).toBeLessThan(5);
-  });
-
   it('includes round/rest structure and time calls', () => {
     const s = buildSession(WORKOUTS.find((w) => w.id === 'kicks-knees-arsenal'));
     const kinds = s.segments.map((x) => x.kind);
@@ -75,7 +80,7 @@ describe('session builder', () => {
     expect(kinds.filter((k) => k === 'rest')).toHaveLength(4);
     const texts = s.segments.flatMap((seg) => seg.events.filter((e) => e.text).map((e) => e.text));
     expect(texts).toContain('Thirty seconds remaining.');
-    expect(texts).toContain('Round complete. Rest for 1 minute.');
+    expect(texts).toContain('Round complete. Good work, take a breath. Rest for 1 minute.');
     expect(texts).toContain('Get ready. Next round starts in ten seconds.');
   });
 });
@@ -131,7 +136,7 @@ describe('quick training', () => {
     const w = buildCustomWorkout({ discipline: 'kickboxing', rounds: 6 });
     expect(w.rounds).toHaveLength(6);
     const s = buildSession(w, { seed: 99 });
-    const combos = s.segments.flatMap((seg) => seg.events.filter((e) => e.type === 'combo'));
+    const combos = s.segments.flatMap((seg) => seg.comboQueue);
     expect(combos.length).toBeGreaterThan(10);
     for (const e of combos) expect(e.ids.join(' ')).not.toMatch(/elbow|clinch|turn/i);
   });

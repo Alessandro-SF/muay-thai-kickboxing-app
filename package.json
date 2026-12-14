@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "Thai Coach \u2014 Muay Thai & Kickboxing guided workouts and live AI phone coaching.",
+  "description": "Thai Coach — Muay Thai & Kickboxing guided workouts and live AI phone coaching.",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
@@ -16,6 +16,7 @@
     "node": ">=20"
   },
   "dependencies": {
+    "@vapi-ai/web": "^3.1.1",
     "lucide-react": "^1.61.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
