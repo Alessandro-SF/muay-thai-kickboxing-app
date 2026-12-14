@@ -34,7 +34,17 @@ function recordCall() {
 }
 
 function describeError(err) {
-  const text = String(err?.error?.message ?? err?.errorMsg ?? err?.message ?? err?.error ?? err ?? '');
+  // Keep the raw error visible in the browser console for troubleshooting.
+  console.warn('[Thai Coach] voice session error', err);
+  let text = '';
+  try {
+    text = typeof err === 'string' ? err : JSON.stringify(err?.error ?? err) ?? '';
+  } catch {
+    text = String(err?.message ?? err ?? '');
+  }
+  if (/assistant.*(not found|couldn'?t get|does not exist)|404/i.test(text)) {
+    return 'The voice coach assistant could not be found. Check the assistant ID setting. You can still call the coach by phone.';
+  }
   if (/permission|notallowed|denied/i.test(text)) {
     return 'Microphone access was blocked. Allow the microphone for this site in your browser settings, then try again.';
   }
