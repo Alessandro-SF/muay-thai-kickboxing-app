@@ -1,97 +1,83 @@
 # Thai Coach
 
-**Train Smarter. Strike Better.**
+**Your personal combat sports coach. Anytime. Anywhere.**
 
-Thai Coach is a Muay Thai & Kickboxing training web app with two ways to train:
+Thai Coach is a web app for guided Muay Thai and Kickboxing training: audio-coached workouts that call out
+combinations, a library of 60 sessions, and an AI voice coach you can talk to in the browser or by phone.
+It is meant to support training, not replace a qualified instructor.
 
-1. **Guided Workouts:** a library of 16 playable sessions with spoken combinations, round and rest timers, progress tracking and Quick Training.
-2. **Live AI Coach:** links to the existing Thai Coach AI phone coach at **+1 (561) 813-8430** (`tel:+15618138430`). The app only links to the phone service. It does not run or simulate the AI agent.
+Live site: https://thai-coach-kick.netlify.app
 
 ## Features
 
-- **Workout library:** 16 workouts across 10 categories, 3 levels and 5–45 minute lengths. You can filter by difficulty, type, length and style, and search. Filters are kept in the URL, so filtered views can be shared.
-- **Workout player:** a large countdown with a progress ring, round X / Y, prep, round and rest phases, and a session progress bar. Controls cover pause, resume, restart, skip rest, finish early and mute. It shows a completion summary at the end, keeps the screen awake where the browser supports it, and supports keyboard shortcuts (Space, M).
-- **Guided audio:** browser speech synthesis (free, no API) calls out combinations, "Thirty seconds remaining.", rest and get-ready cues. The bell and countdown beeps are tones generated with the Web Audio API. Callouts never overlap, and pausing stops all audio and new callouts. Combinations are always shown on screen.
-- **Combination system:** standard 1–6 punch numbering, plus kicks, teeps, knees, elbows, defense, footwork and clinch, with orthodox/southpaw mirroring. Rules are checked by unit tests:
-  - a lead-hand finish is followed by a rear kick, and a rear-hand finish by a lead kick
-  - no kick straight after an elbow
-  - no combination repeats within the last 4 calls
-  - no elbows or clinch in Kickboxing
-- **Quick Training:** choose style, level, focus, total duration (which sets the number of rounds), round length, rest, number of rounds, stance and audio. The whole session is generated from a seed before the first bell, so it stays the same through pause, resume and restart.
-- **My Progress:** completed workouts, sessions, minutes, rounds, current and best streaks, a 7-day chart and recent history. Each session is labelled *Completed*, *Ended early* or *Started — not finished*. New users see an empty state, and no statistics are invented.
-- **AI Coach page:** a large phone number, call button, copy-number button (with a fallback), how-it-works steps and notes on call charges.
+- **Workout library:** 60 sessions in six categories (Fundamentals, Boxing, Muay Thai, Kickboxing, Defense,
+  Conditioning), covering beginner to advanced, 5–45 minutes and 8 formats. You can filter by style, level, duration,
+  format, goal, intensity and equipment, search, and save favorites.
+- **Workout player:** spoken combinations, cues and round, rest and 30-second warnings. It shows the current and next
+  combination, lets you pause, skip and mute, change settings mid-workout, go fullscreen, and keeps the screen awake.
+- **Combination pacing:** the next call comes a set time *after the coach finishes speaking*. The default is
+  **2.5 s (Normal)**, with Beginner 3.75 s, Fast 2 s, Advanced 1.5 s and a custom 0.8–8 s slider. Longer or kick-heavy
+  combinations get a little extra time automatically.
+- **AI Coach:** browser voice sessions with the existing Thai Coach Vapi assistant (when configured), and the
+  original phone line **+1 (561) 813-8430**.
+- **Pricing:** a proposed Free / Pro ($14.99/month) model. No payments are processed and nothing is locked.
+- **Also included:** Quick Training (build a session from a few choices), a workout builder that turns a short
+  description into a workout using a rule-based generator, an optional profile, a simple weekly plan and local
+  progress history.
+- **No accounts:** there is no login, signup or payment. Data stays in the browser's local storage.
 
 ## Tech stack
 
-React 18, Vite 6, Tailwind CSS 4, React Router 6, Lucide icons, Recharts (lazy-loaded), and Vitest with Testing Library. No backend, no paid APIs and no secrets.
-
-## Project structure
-
-```
-src/
-  config.js                 phone number + app constants
-  data/                     editable content
-    techniques.js           technique catalog (orthodox-relative, mirrored for southpaw)
-    combos.js               curated combinations per level
-    workouts.js             workout library (rounds, timers, focus, equipment)
-    categories.js           categories, levels, durations
-    audioManifest.js        map callout text → prerecorded MP3 (empty for now)
-  lib/
-    combos.js               rules, validation, generator, non-repeating picker
-    session.js              deterministic session timeline + pure timer engine
-    customWorkout.js        Quick Training → workout definition
-    audio.js                VoiceCoach: TTS / MP3 clips, synthesized bell & beeps
-    storage.js              versioned localStorage (sync-ready records)
-    stats.js                progress statistics & streaks
-  hooks/                    runner, wake lock, clipboard, store
-  pages/                    Home, Workouts, WorkoutDetail, Player, QuickTraining, AICoach, Progress
-public/audio, public/video  slots for future recordings & instructional video
-tests/                      unit tests (Vitest)
-scripts/smoke-test.mjs      end-to-end browser smoke test (Playwright)
-```
+React 18, Vite 6, Tailwind CSS 4, React Router 6, lucide-react, Recharts (lazy-loaded), `@vapi-ai/web`
+(lazy-loaded only when a voice session starts). Tests: Vitest, plus a Playwright smoke test.
 
 ## Development
 
 ```bash
 npm install
-npm run dev        # http://localhost:5173
-npm test           # unit tests
-npm run build      # production build → dist/
-npm run preview    # serve dist/ on http://localhost:4173
+npm run dev            # http://localhost:5173
+npm test               # unit tests (Vitest)
+npm run build          # production build → dist/
+npm run preview        # serve dist/ on :4173
+npm run test:e2e       # Playwright smoke test against BASE_URL (default http://localhost:4173)
 ```
 
-End-to-end smoke test. It needs the `playwright` package and a Chromium browser:
+The smoke test needs the `playwright` package and a Chromium browser.
 
-```bash
-npm run build && npm run preview &
-BASE_URL=http://localhost:4173 node scripts/smoke-test.mjs
-BASE_URL=https://<your-site>.netlify.app node scripts/smoke-test.mjs   # against production
-```
+## Browser voice coach (Vapi) setup
 
-## Adding content
+Browser sessions use the **existing** Thai Coach assistant; no second assistant is created.
 
-- **A workout:** add an object to `src/data/workouts.js`. Rounds can be `combos` (with focus tags or a fixed `pool`), `tips` (freestyle with coaching tips) or `blocks` (timed intervals). Then run `npm test`. The tests check that every combination follows the rules and that the stated duration matches the actual timeline.
-- **Combinations:** add strings of technique ids to `src/data/combos.js`.
-- **Prerecorded audio:** put MP3s in `public/audio/` and map the exact callout text in `src/data/audioManifest.js`. The player prefers a clip when one exists and falls back to speech synthesis if it can't play.
-- **Video:** put files in `public/video/` and reference them from a workout's `media` field.
-- **Accounts and cloud sync:** every stored session already has a stable `id`, timestamps and a `syncedAt` field, and all reads and writes go through `src/lib/storage.js`.
+1. In the [Vapi dashboard](https://dashboard.vapi.ai), open **Organization Settings → API Keys** (or the API Keys page)
+   and copy the **Public Key**. Never use the private key in the frontend. If the dashboard allows it, restrict the
+   public key to your site's origin (`https://thai-coach-kick.netlify.app`) and to the Thai Coach assistant.
+2. Open **Assistants**, select the Thai Coach assistant (the one connected to +1 (561) 813-8430), and copy its
+   **Assistant ID**.
+3. On that assistant, set **Max Duration** (for example 600 seconds). This is the limit Vapi enforces on its side.
+   Also consider a usage or spend limit in your Vapi billing settings.
+4. In Netlify: **Site configuration → Environment variables**, add `VITE_VAPI_PUBLIC_KEY` and
+   `VITE_VAPI_ASSISTANT_ID` (and optionally `VITE_VAPI_MAX_CALL_SECONDS`), then trigger a new deploy.
+   Vite bakes these into the build, so a redeploy is required.
+
+Safeguards in the app:
+- A session starts only when the user presses **Start voice session**, and it asks for the microphone first.
+- Every call sends `maxDurationSeconds`, and the app ends the call itself at the same limit.
+- A soft per-browser limit allows 5 sessions per day.
+- Each session sends optional profile context (level, stance, goals) as a system message.
+- If the keys are missing, the page says browser sessions are not enabled and points to the phone line. It never
+  simulates a conversation.
 
 ## Deployment (Netlify)
 
-`netlify.toml` configures:
-
-- build command `npm run build`
-- publish directory `dist`
-- Node 22
-- SPA fallback (`/* → /index.html 200`)
-
-`public/_redirects` is included as a backup for the SPA fallback.
-
-To turn on continuous deployment, go to Netlify, choose **Add new site → Import an existing project → GitHub**, and select `Alessandro-SF/muay-thai-kickboxing-app` with branch `main`. The build settings are read from `netlify.toml`. After that, every push to `main` redeploys the site.
+`netlify.toml` builds with `npm run build`, publishes `dist`, uses Node 22, and rewrites all routes to
+`index.html` for client-side routing. Push to `main` to deploy the existing site.
 
 ## Notes and limitations
 
-- Voice instructions use **synthesized speech** from the browser. No prerecorded recordings are bundled. Voice quality depends on the device and browser.
-- Mobile browsers only allow audio after a tap, so the player starts from a **Start** button. iOS may pause speech when the screen locks. Keep the screen on (the app requests a wake lock where it's supported).
-- Progress is stored in this browser only. Clearing site data removes it.
-- The AI coach is an external phone service. Calling charges and service restrictions may apply.
+- Progress, favorites, saved workouts and the profile live in `localStorage` on one device and are not synced.
+- Spoken callouts use the browser's speech synthesis. Voices differ by device, and some browsers need a tap
+  before audio can play.
+- The workout builder is rule-based. It is labelled as such and does not call an AI model.
+- The AI coach gives general training guidance only. It cannot see the user, assess technique or diagnose injuries.
+- Phone calls go over the regular phone network. Carrier charges may apply.
+- Pricing is a proposed business model for presentation purposes. No payments, checkout or subscriptions exist.

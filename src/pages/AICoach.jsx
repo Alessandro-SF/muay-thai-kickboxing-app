@@ -1,11 +1,12 @@
 import { Link } from 'react-router-dom';
 import { Headphones, Smartphone, Volume2, MessageSquare, Bluetooth, ShieldCheck, Clock, Dumbbell, Info, Play } from 'lucide-react';
 import { PhonePanel } from '../components/CallCoach';
+import BrowserCoach from '../components/BrowserCoach';
 import { COACH } from '../config';
 
 const STEPS = [
   { icon: Dumbbell, title: 'Gear up', text: 'Wrap your hands, clear some space, and grab gloves or a bag if you have them.' },
-  { icon: Smartphone, title: 'Call Thai Coach', text: `Dial ${COACH.phoneDisplay}. On your phone, just tap the call button.` },
+  { icon: Smartphone, title: 'Start a session', text: `Press Start voice session and allow the microphone, or dial ${COACH.phoneDisplay}.` },
   { icon: MessageSquare, title: 'Tell the coach your goals', text: 'Mention your experience, your stance and what you want to train today.' },
   { icon: Headphones, title: 'Train in real time', text: 'Follow the combinations and guidance as your AI coach talks you through the session.' },
 ];
@@ -34,16 +35,29 @@ export default function AICoach() {
           <div className="animate-fade-up">
             <p className="eyebrow">{COACH.name}</p>
             <h1 className="heading-xl mt-4">
-              Your Personal Muay Thai Coach. <span className="text-gradient">One Call Away.</span>
+              Your Personal Muay Thai Coach. <span className="text-gradient">Talk to It Anytime.</span>
             </h1>
             <p className="mt-5 max-w-xl text-lg leading-relaxed text-white/70">
-              Experience real-time Muay Thai and Kickboxing training with your own AI-powered coach. Get combinations, guidance, and personalized practice
-              whenever you're ready to train.
+              Talk to your AI coach right here in the browser, or call it by phone. Get combinations, guidance and personalized practice
+              whenever you're ready to train. It supports your training and doesn't replace a qualified instructor.
             </p>
           </div>
           <div className="animate-pop">
-            <PhonePanel />
+            <BrowserCoach />
           </div>
+        </div>
+      </section>
+
+      <section className="container-page py-6" aria-labelledby="phone-title">
+        <div className="grid gap-6 lg:grid-cols-[1fr_1.1fr] lg:items-center">
+          <div>
+            <p className="eyebrow">Prefer a phone call?</p>
+            <h2 id="phone-title" className="heading-lg mt-2">The same coach, by phone</h2>
+            <p className="mt-3 max-w-lg text-white/65">
+              Call {COACH.phoneDisplay} from any phone and train hands-free on speaker. Standard call charges from your carrier may apply.
+            </p>
+          </div>
+          <PhonePanel />
         </div>
       </section>
 

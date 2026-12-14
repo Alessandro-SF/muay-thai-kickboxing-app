@@ -69,23 +69,22 @@ try {
     const { context, page } = await newPage(browser, { width: 1366, height: 900 }, errors);
     const res = await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
     check('Home responds 200', res.status() === 200, `status ${res.status()}`);
-    check('Tagline visible', await page.getByRole('heading', { name: /Train Smarter\.\s*Strike Better\./ }).isVisible());
+    check('Tagline visible', await page.getByRole('heading', { name: /Your personal combat sports coach/ }).isVisible());
     check('Start Training button', await page.getByTestId('start-training').isVisible());
     const tels = await page.$$eval('a[href^="tel:"]', (as) => [...new Set(as.map((a) => a.getAttribute('href')))]);
     check('All call links use tel:+15618138430', tels.length === 1 && tels[0] === 'tel:+15618138430', tels.join(','));
     check('Phone number displayed', (await page.content()).includes('+1 (561) 813-8430'));
-    check('Featured workouts shown', (await page.getByTestId('workout-card').count()) >= 4);
-    check('Category links shown', (await page.getByTestId('category-link').count()) === 10);
+    check('Category links shown', (await page.getByTestId('category-link').count()) >= 6);
+    check('Explore Workouts CTA', await page.getByTestId('explore-workouts').isVisible());
     await shot(page, 'desktop-home');
 
     for (const [label, path, heading] of [
       ['Workouts', '/workouts', /Workouts/],
-      ['Quick Training', '/quick', /Build your session/],
-      ['AI Coach', '/ai-coach', /One Call Away/],
-      ['My Progress', '/progress', /Your training/],
-      ['Home', '/', /Strike Better/],
+      ['AI Coach', '/ai-coach', /Talk to It Anytime/],
+      ['Progress', '/progress', /Your training/],
+      ['Pricing', '/pricing', /Simple plans/],
     ]) {
-      await page.getByRole('navigation', { name: 'Main' }).first().getByRole('link', { name: label, exact: true }).click();
+      await page.getByRole('banner').getByRole('link', { name: label, exact: true }).first().click();
       await page.waitForURL(`${BASE}${path}`);
       const h1 = page.getByRole('heading', { level: 1, name: heading });
       await h1.waitFor({ timeout: 10000 }).catch(() => {});
@@ -100,20 +99,36 @@ try {
     const copied = await page.evaluate(() => navigator.clipboard.readText()).catch(() => null);
     const btnText = await page.getByTestId('copy-number').innerText();
     check('Copy number works', copied === '+1 (561) 813-8430' || /Copied/.test(btnText), `clipboard=${copied} button=${btnText}`);
+    check('Browser coach never fakes a conversation without keys',
+      (await page.getByTestId('browser-coach-unavailable').count()) + (await page.getByTestId('browser-coach').count()) === 1);
+    check('Browser coach does not auto-start', (await page.getByTestId('transcript').count()) === 0);
     await shot(page, 'desktop-ai-coach');
+
+    // Pricing
+    await page.goto(`${BASE}/pricing`);
+    check('Pricing: Free plan', /\$0/.test(await page.getByTestId('plan-free').innerText()));
+    check('Pricing: Pro $14.99', /\$14\.99/.test(await page.getByTestId('plan-pro').innerText()));
+    check('Pricing: no payment collected note', await page.getByTestId('pricing-note').isVisible());
+    check('Pricing: no checkout forms', (await page.locator('input[autocomplete^="cc-"], form[action*="checkout"]').count()) === 0);
+
+    // Pacing default is 2.5 s
+    await page.goto(`${BASE}/settings`);
+    check('Default pacing is Normal (2.5 s)', /2\.5/.test(await page.getByRole('radio', { checked: true }).filter({ hasText: 'Normal' }).first().innerText().catch(() => '')));
 
     // Library filtering
     await page.goto(`${BASE}/workouts`);
     const total = await page.getByTestId('workout-card').count();
-    check('Library has ≥12 workouts', total >= 12, `${total}`);
+    check('Library has ≥50 workouts', total >= 50, `${total}`);
+    await page.getByTestId('toggle-filters').click();
     await page.getByTestId('filter-level-beginner').click();
     const beginners = await page.getByTestId('workout-card').count();
     check('Difficulty filter narrows list', beginners > 0 && beginners < total, `${beginners}/${total}`);
     await page.getByTestId('filter-duration-45').click();
-    check('Duration filter shows empty state when no match', (await page.getByTestId('workout-card').count()) === 0 && (await page.getByText('No workouts match').isVisible()));
+    const narrowed = await page.getByTestId('workout-card').count();
+    check('Combined filters narrow further or show empty state', narrowed < beginners && (narrowed > 0 || (await page.getByTestId('empty-results').isVisible())), `${narrowed}`);
     await page.goto(`${BASE}/workouts?duration=45`);
     check('Duration filter via URL', (await page.getByTestId('workout-card').count()) >= 1);
-    await page.goto(`${BASE}/workouts?category=elbows-clinch`);
+    await page.goto(`${BASE}/workouts?category=defense`);
     check('Category filter via URL', (await page.getByTestId('workout-card').count()) >= 1);
     await context.close();
   }
@@ -200,7 +215,7 @@ try {
     check('Spoke round start', has(/^Round 1\./));
     check('Spoke combinations', spoken.filter((s) => /,|^(Jab|Cross|Left|Right)/.test(s)).length >= 5, `${spoken.length} callouts`);
     check('Spoke "Thirty seconds remaining."', has(/^Thirty seconds remaining\.$/));
-    check('Spoke rest cue', has(/^Round complete\. Rest for 20 seconds\.$/));
+    check('Spoke rest cue', has(/^Round complete\..*Rest for 20 seconds\.$/));
     check('Spoke completion', has(/Workout complete/));
     // Each speak() is preceded by cancel(): never two utterances at once.
     const cancels = await page.evaluate(() => window.__cancels);
